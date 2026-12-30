@@ -1,0 +1,51 @@
+name: Publish
+
+# Puts the two installers of a version into a release. They come from a temporary branch (GitHub does not accept files over 100 MB in a branch, so the Windows
+# installer is in parts). The signature and the checksums are checked first. The branch is removed afterwards.
+on:
+  workflow_dispatch:
+    inputs:
+      version: { description: "For example 1.0.1", required: true }
+      branch: { description: "The branch with the files", required: true }
+
+permissions:
+  contents: write
+
+env:
+  # The LearnIgnite signing certificate. Every version for Android has the same one.
+  CERTIFICATE: d9af5c32d61dd320979693290fba7426b5b6fc2d3dd4131a854d6fa841dd150c
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ inputs.version }}
+      FILES: ${{ inputs.branch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+      - name: Check the files
+        run: |
+          cat LearnIgnite-Setup.exe.part* > LearnIgnite-Setup.exe
+          sha256sum -c SHA256SUMS
+          bt="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          "$bt/apksigner" verify --print-certs LearnIgnite.apk | grep -q "certificate SHA-256 digest: $CERTIFICATE"
+          "$bt/aapt2" dump badging LearnIgnite.apk > info.txt
+          grep -q "name='com.learnignite.app'.*versionName='$VERSION'" info.txt
+          ! grep -q "application-debuggable" info.txt
+      - name: Publish
+        run: |
+          {
+            echo "LearnIgnite $VERSION for Android and Windows."
+            echo
+            echo "**Android** (8 or newer): download LearnIgnite.apk, open it, and allow the install when your phone asks."
+            echo "**Windows** (10 or 11): download and run LearnIgnite-Setup.exe. If a blue warning appears, choose More info, then Run anyway."
+            echo
+            echo "Checksums (SHA-256):"
+            sed 's/^/    /' SHA256SUMS
+          } > notes.md
+          gh release create "v$VERSION" LearnIgnite.apk LearnIgnite-Setup.exe --target main --latest --title "LearnIgnite $VERSION" --notes-file notes.md
+          git push origin --delete "$FILES"
